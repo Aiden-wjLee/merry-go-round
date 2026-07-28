@@ -63,12 +63,12 @@ A run ends when all robots reach their goals or after 120 simulated seconds. Pre
 
 ## 📂 Instances
 
-| Environment | Path | Robots |
-|---|---|---|
-| Circle | `instances/circle_maps/CircleEnv15/agents<N>/` | 20, 40, 60, 80, 100 |
-| Rect | `instances/rect_maps/RectEnv15/agents<N>/` | 6, 20, 40, 60, 70, 80 |
-| Free | `instances/Free_maps/agents<N>/` | 5, 20, 40, 60, 80, 100, 120 |
-| Swap | `instances/swap_maps/agents<N>/` | 20, 40, 60 |
+| Environment | Path | Robots (N) | Instances per N |
+|---|---|---|---|
+| Circle | `instances/circle_maps/CircleEnv15/agents<N>/` | 20, 40, 60, 80, 100 | 20 |
+| Rect | `instances/rect_maps/RectEnv15/agents<N>/` | 20, 40, 60, 80 | 20 |
+| Free | `instances/Free_maps/agents<N>/` | 20, 40, 60, 80, 100, 120 | 20 |
+| Swap | `instances/swap_maps/agents<N>/` | 20, 40, 60 | 1 |
 
 Each instance specifies `agentNum`, `startPoints`, `goalPoints`, and `obstacles` on a 40 × 40 grid, rescaled to a 16 m world at load time.
 
