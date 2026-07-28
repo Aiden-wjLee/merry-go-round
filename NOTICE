@@ -1,0 +1,12 @@
+Merry-Go-Round: Safe Control of Decentralized Multi-Robot Systems with
+Deadlock Prevention
+
+Copyright 2025 Sogang University
+Copyright 2025 Wonjong Lee, Joonyeol Sim, Joonkyung Kim, Siwon Jo,
+Wenhao Luo, and Changjoo Nam
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This is the official implementation of the paper presented at the 2025
+IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS),
+doi:10.1109/IROS60139.2025.11245826.

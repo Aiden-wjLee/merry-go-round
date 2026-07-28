@@ -15,6 +15,73 @@ This work has been published in the **IEEE/RSJ International Conference on Intel
 
 ---
 
+## ⚙️ Installation
+
+Requires Python 3.11+ and a display (the simulator opens a PyQt5 window).
+
+```bash
+conda create -n mgr python=3.11 -y
+conda activate mgr
+pip install -r requirements.txt
+```
+
+---
+
+## 🚀 Usage
+
+```bash
+python main.py --instance <path-to-yaml>
+```
+
+Examples, one per environment type (60 robots each):
+
+```bash
+# Circular obstacles
+python main.py --instance ./instances/circle_maps/CircleEnv15/agents60/CircleEnv_15_60_0.yaml
+
+# Rectangular obstacles
+python main.py --instance ./instances/rect_maps/RectEnv15/agents60/RectEnv_15_60_0.yaml
+
+# Obstacle-free
+python main.py --instance ./instances/Free_maps/agents60/Free_0_60_0.yaml
+
+# Position swap
+python main.py --instance ./instances/swap_maps/agents60/Free_Swap_18_60_0.yaml
+```
+
+Sweep a whole family:
+
+```bash
+for f in ./instances/rect_maps/RectEnv15/agents60/*.yaml; do
+  python main.py --instance "$f"
+done
+```
+
+A run ends when all robots reach their goals or after 120 simulated seconds. Press `Esc` or `Q` to stop early. Metrics and a video recording are written to `experiment_result/` and `Video_MGR/`.
+
+---
+
+## 📂 Instances
+
+| Environment | Path | Robots |
+|---|---|---|
+| Circle | `instances/circle_maps/CircleEnv15/agents<N>/` | 20, 40, 60, 80, 100 |
+| Rect | `instances/rect_maps/RectEnv15/agents<N>/` | 6, 20, 40, 60, 70, 80 |
+| Free | `instances/Free_maps/agents<N>/` | 5, 20, 40, 60, 80, 100, 120 |
+| Swap | `instances/swap_maps/agents<N>/` | 20, 40, 60 |
+
+Each instance specifies `agentNum`, `startPoints`, `goalPoints`, and `obstacles` on a 40 × 40 grid, rescaled to a 16 m world at load time.
+
+> The environment type is inferred from the instance **path** (`Rect` / `Circle` substrings). Keep the `RectEnv15` / `CircleEnv15` directory names when reorganizing instances, otherwise obstacles are silently ignored.
+
+---
+
+## 📌 Note on the Implementation
+
+The algorithm in this repository is the same as the one described in the paper. The code itself has been cleaned up and refined since the paper was submitted.
+
+---
+
 ## 📖 Citation
 
 ```bibtex
@@ -30,3 +97,9 @@ This work has been published in the **IEEE/RSJ International Conference on Intel
   doi={10.1109/IROS60139.2025.11245826}
 }
 ```
+
+---
+
+## 📄 License
+
+Released under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

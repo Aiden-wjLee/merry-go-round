@@ -1,0 +1,8 @@
+# Dependencies for the MGR multi-robot avoidance simulation.
+numpy>=1.24,<2.0
+cvxopt>=1.3
+PyQt5>=5.15
+pyyaml>=6.0
+opencv-python-headless>=4.8
+pandas>=2.0
+openpyxl>=3.1

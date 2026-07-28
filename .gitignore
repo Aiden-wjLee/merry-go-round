@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.conda/
+
+# Simulation outputs (visualization.py: VIDEO_OUTPUT_FOLDER / RESULT_OUTPUT_FOLDER)
+Video_MGR*/
+experiment_result/
+experiment_logs/
+*.mp4
+*.gif
+*.avi
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Local reference papers (publisher PDFs — do not redistribute)
+Papers_wj.pdf
