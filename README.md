@@ -10,10 +10,6 @@ This work has been published in the **IEEE/RSJ International Conference on Intel
 
 ---
 
-## 📝 Todo
-- [ ] The detailed information and contents related to the [arXiv:2503.05848](https://arxiv.org/abs/2503.05848) paper will be **updated soon**. Please stay tuned for further updates regarding the full manuscript and supplementary materials.
-
----
 
 ## ⚙️ Installation
 
