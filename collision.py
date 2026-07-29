@@ -8,6 +8,134 @@ from PyQt5.QtCore import QPointF
 from params import SAFE_RATIO
 
 
+_OBSTACLE_GEOMETRY = {}
+
+
+def _geometry_cache(obstacles):
+    """Return immutable NumPy geometry for one static-obstacle list."""
+    key = id(obstacles)
+    cached = _OBSTACLE_GEOMETRY.get(key)
+    if cached is not None and cached["obstacles"] is obstacles:
+        return cached
+
+    types = tuple(obstacle.type for obstacle in obstacles)
+    cached = {
+        "obstacles": obstacles,
+        "types": types,
+    }
+    if obstacles and all(kind == "circ" for kind in types):
+        cached.update(
+            {
+                "kind": "circ",
+                "centers": np.asarray(
+                    [obstacle.center_xy for obstacle in obstacles],
+                    dtype=float,
+                ),
+                "radii": np.asarray(
+                    [obstacle.radius for obstacle in obstacles],
+                    dtype=float,
+                ),
+            }
+        )
+    elif obstacles and all(kind == "rect" for kind in types):
+        cached.update(
+            {
+                "kind": "rect",
+                "centers": np.asarray(
+                    [obstacle.center_xy for obstacle in obstacles],
+                    dtype=float,
+                ),
+                "half_diagonals": np.asarray(
+                    [obstacle.half_diagonal for obstacle in obstacles],
+                    dtype=float,
+                ),
+                "diagonals": np.asarray(
+                    [obstacle.diagonal for obstacle in obstacles],
+                    dtype=float,
+                ),
+                "bounds": np.asarray(
+                    [obstacle.bounds for obstacle in obstacles],
+                    dtype=float,
+                ),
+                "corners": np.asarray(
+                    [obstacle.corners for obstacle in obstacles],
+                    dtype=float,
+                ),
+            }
+        )
+    else:
+        cached["kind"] = "mixed"
+    _OBSTACLE_GEOMETRY[key] = cached
+    return cached
+
+
+def get_closest_points_on_obstacles(point, obstacles):
+    """Vectorized closest boundary points in the original obstacle order."""
+    if not obstacles:
+        return np.empty((0, 2), dtype=float)
+
+    cache = _geometry_cache(obstacles)
+    position = np.asarray([point.x(), point.y()], dtype=float)
+    if cache["kind"] == "circ":
+        points = np.empty_like(cache["centers"])
+        for index, (center, radius) in enumerate(
+            zip(cache["centers"], cache["radii"])
+        ):
+            dx = position[0] - center[0]
+            dy = position[1] - center[1]
+            distance = math.sqrt(dx * dx + dy * dy)
+            if distance < 1e-10:
+                points[index] = (center[0] + radius, center[1])
+            else:
+                ratio = radius / distance
+                points[index] = (
+                    center[0] + dx * ratio,
+                    center[1] + dy * ratio,
+                )
+        return points
+    if cache["kind"] == "rect":
+        bounds = cache["bounds"]
+        return np.column_stack(
+            (
+                np.clip(position[0], bounds[:, 0], bounds[:, 1]),
+                np.clip(position[1], bounds[:, 2], bounds[:, 3]),
+            )
+        )
+    return np.asarray(
+        [
+            [
+                closest.x(),
+                closest.y(),
+            ]
+            for obstacle in obstacles
+            for closest in [get_closest_point_on_obstacle(point, obstacle)]
+        ],
+        dtype=float,
+    )
+
+
+def get_obstacle_communication_limits(obstacles):
+    """Broad-phase distances used by the released CBF implementation."""
+    if not obstacles:
+        return np.empty(0, dtype=float)
+    cache = _geometry_cache(obstacles)
+    if cache["kind"] == "circ":
+        return cache["radii"]
+    if cache["kind"] == "rect":
+        return cache["diagonals"]
+    return np.asarray(
+        [
+            (
+                obstacle.radius
+                if obstacle.type == "circ"
+                else np.hypot(obstacle.rect.width(), obstacle.rect.height())
+            )
+            for obstacle in obstacles
+        ],
+        dtype=float,
+    )
+
+
 def get_closest_point_on_rect(point, rect):
     """Closest point on a rectangle to the given point."""
     x = max(rect.left(), min(point.x(), rect.right()))
@@ -99,83 +227,105 @@ def check_line_collision_with_obstacles(
     min_collision_time = float("inf")
     nearest_collision_point = None
     collision_obstacles = []
+    cache = _geometry_cache(obstacles)
 
-    for obs in obstacles:
-        if obs.type == "circ":
-            center = np.array([obs.center.x(), obs.center.y()])
-            dist_to_obstacle = np.linalg.norm(start - center) - obs.radius
+    if cache["kind"] == "circ":
+        centers = cache["centers"]
+        radii = cache["radii"]
+        a = np.dot(velocity, velocity)
+        for index, (center, radius) in enumerate(zip(centers, radii)):
+            dist_to_obstacle = np.linalg.norm(start - center) - radius
             if dist_to_obstacle > max_distance + 1:
                 continue
 
             r = start - center
-            v = velocity
-            a = np.dot(v, v)
-            b = 2 * np.dot(r, v)
-            c = np.dot(r, r) - (obs.radius + agent_radius * SAFE_RATIO) ** 2
-
+            b = 2 * np.dot(r, velocity)
+            c = np.dot(r, r) - (
+                radius + agent_radius * SAFE_RATIO
+            ) ** 2
             discriminant = b**2 - 4 * a * c
-            if discriminant >= 0:
-                t1 = (-b - np.sqrt(discriminant)) / (2 * a)
-                t2 = (-b + np.sqrt(discriminant)) / (2 * a)
-
-                collision_time = None
-                if -0.01 <= t1 <= time_horizon:
-                    collision_time = max(t1, 0)
-                elif -0.01 <= t2 <= time_horizon:
-                    collision_time = max(t2, 0)
-
-                if collision_time is not None:
-                    collision_obstacles.append(obs)
-                    if collision_time < min_collision_time:
-                        min_collision_time = collision_time
-                        collision_point = start + velocity * collision_time
-                        nearest_collision_point = center + (
-                            collision_point - center
-                        ) * (obs.radius / np.linalg.norm(collision_point - center))
-
-        else:  # rect
-            rect = obs.rect
-            rect_center = np.array([rect.center().x(), rect.center().y()])
-
-            rect_half_diagonal = np.sqrt(
-                (rect.width() / 2) ** 2 + (rect.height() / 2) ** 2
-            )
-            dist_to_rect_center = np.linalg.norm(start - rect_center)
-            if dist_to_rect_center > rect_half_diagonal + max_distance + 0.5:
+            if discriminant < 0:
                 continue
 
-            closest_point_on_rect = get_closest_point_on_rect(
-                QPointF(start[0], start[1]), rect
-            )
-            closest_point_np = np.array(
-                [closest_point_on_rect.x(), closest_point_on_rect.y()]
+            root = np.sqrt(discriminant)
+            t1 = (-b - root) / (2 * a)
+            t2 = (-b + root) / (2 * a)
+            collision_time = None
+            if -0.01 <= t1 <= time_horizon:
+                collision_time = max(t1, 0)
+            elif -0.01 <= t2 <= time_horizon:
+                collision_time = max(t2, 0)
+            if collision_time is None:
+                continue
+
+            collision_obstacles.append(obstacles[index])
+            if collision_time < min_collision_time:
+                min_collision_time = collision_time
+                collision_point = start + velocity * collision_time
+                nearest_collision_point = center + (
+                    collision_point - center
+                ) * (
+                    radius / np.linalg.norm(collision_point - center)
+                )
+
+    elif cache["kind"] == "rect":
+        center_distances = np.linalg.norm(
+            start - cache["centers"], axis=1
+        )
+        candidate_indices = np.flatnonzero(
+            center_distances
+            <= cache["half_diagonals"] + max_distance + 0.5
+        )
+        start_qpoint = QPointF(start[0], start[1])
+        movement_qpoint = QPointF(movement_end[0], movement_end[1])
+        movement_time = np.linalg.norm(movement_end - start) / max_speed
+        for index in candidate_indices:
+            obs = obstacles[index]
+            rect = obs.rect
+            bounds = cache["bounds"][index]
+            closest_point_np = np.asarray(
+                [
+                    np.clip(start[0], bounds[0], bounds[1]),
+                    np.clip(start[1], bounds[2], bounds[3]),
+                ]
             )
             current_dist = np.linalg.norm(start - closest_point_np)
             if current_dist < agent_radius * SAFE_RATIO:
                 collision_obstacles.append(obs)
-                return True, QPointF(start[0], start[1]), collision_obstacles
+                return True, start_qpoint, collision_obstacles
 
-            rect_points = [
-                np.array([rect.left(), rect.top()]),
-                np.array([rect.right(), rect.top()]),
-                np.array([rect.right(), rect.bottom()]),
-                np.array([rect.left(), rect.bottom()]),
+            rect_points = cache["corners"][index]
+            rect_edges = (
+                (rect_points[0], rect_points[1]),
+                (rect_points[1], rect_points[2]),
+                (rect_points[2], rect_points[3]),
+                (rect_points[3], rect_points[0]),
+            )
+            start_corner_distances = np.asarray(
+                [
+                    np.linalg.norm(start - corner)
+                    for corner in rect_points
+                ]
+            )
+            movement_corner_distances = np.asarray(
+                [
+                    np.linalg.norm(movement_end - corner)
+                    for corner in rect_points
+                ]
+            )
+            corner_line_metrics = [
+                _point_line_distance(corner, start, movement_end)
+                for corner in rect_points
             ]
-            rect_edges = [
-                (rect_points[0], rect_points[1]),  # top
-                (rect_points[1], rect_points[2]),  # right
-                (rect_points[2], rect_points[3]),  # bottom
-                (rect_points[3], rect_points[0]),  # left
-            ]
-
-            for edge_start, edge_end in rect_edges:
+            edge_corner_indices = ((0, 1), (1, 2), (2, 3), (3, 0))
+            for (edge_start, edge_end), (first, second) in zip(
+                rect_edges, edge_corner_indices
+            ):
                 intersection, t = _line_segment_intersection(
                     start, movement_end, edge_start, edge_end
                 )
                 if intersection is not None:
-                    collision_time = t * (
-                        np.linalg.norm(movement_end - start) / max_speed
-                    )
+                    collision_time = t * movement_time
                     if collision_time <= time_horizon:
                         collision_obstacles.append(obs)
                         if collision_time < min_collision_time:
@@ -183,25 +333,30 @@ def check_line_collision_with_obstacles(
                             nearest_collision_point = intersection
 
                 if intersection is None:
-                    point_pairs = [
-                        (start, edge_start),
-                        (start, edge_end),
-                        (movement_end, edge_start),
-                        (movement_end, edge_end),
-                    ]
-                    for p1, p2 in point_pairs:
-                        dist = np.linalg.norm(p1 - p2)
+                    point_metrics = (
+                        (start_corner_distances[first], 0.0, edge_start),
+                        (start_corner_distances[second], 0.0, edge_end),
+                        (
+                            movement_corner_distances[first],
+                            movement_time,
+                            edge_start,
+                        ),
+                        (
+                            movement_corner_distances[second],
+                            movement_time,
+                            edge_end,
+                        ),
+                    )
+                    for dist, collision_time, corner in point_metrics:
                         if dist < agent_radius * SAFE_RATIO:
                             collision_obstacles.append(obs)
-                            collision_time = np.linalg.norm(p1 - start) / max_speed
                             if collision_time < min_collision_time:
                                 min_collision_time = collision_time
-                                nearest_collision_point = p2
+                                nearest_collision_point = corner
 
-                    for corner in (edge_start, edge_end):
-                        dist, closest, _ = _point_line_distance(
-                            corner, start, movement_end
-                        )
+                    for corner_index in (first, second):
+                        corner = rect_points[corner_index]
+                        dist, closest, _ = corner_line_metrics[corner_index]
                         if dist < agent_radius * SAFE_RATIO:
                             collision_obstacles.append(obs)
                             collision_time = (
@@ -214,12 +369,22 @@ def check_line_collision_with_obstacles(
                                 min_collision_time = collision_time
                                 nearest_collision_point = corner
 
-            if rect.contains(QPointF(start[0], start[1])) or rect.contains(
-                QPointF(movement_end[0], movement_end[1])
-            ):
+            if rect.contains(start_qpoint) or rect.contains(movement_qpoint):
                 collision_obstacles.append(obs)
-                if len(collision_obstacles) == 1:  
+                if len(collision_obstacles) == 1:
                     nearest_collision_point = closest_point_np
+    else:
+        for obs in obstacles:
+            result = check_line_collision_with_obstacles(
+                start_point,
+                end_point,
+                max_speed,
+                [obs],
+                time_horizon,
+                agent_radius,
+            )
+            if result[0]:
+                return result
 
     if collision_obstacles and nearest_collision_point is not None:
         return (

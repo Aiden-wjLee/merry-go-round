@@ -120,6 +120,7 @@ class Simulator:
     # --- Simulation step ---
     def addAgent(self, agent):
         agent.parent = self
+        agent._sim_index = len(self.agents)
         self.agents.append(agent)
 
     def update(self):
@@ -139,23 +140,28 @@ class Simulator:
         if not self.agents:
             return
 
-        positions = np.array(
+        positions = np.asarray(
             [[ag.position.x(), ag.position.y()] for ag in self.agents]
         )
         diff = positions[:, None, :] - positions[None, :, :]
         linked = (diff * diff).sum(axis=-1) <= DELTA_COMM * DELTA_COMM
+        self._positions = positions
+        self._linked = linked
 
-        unassigned = set(range(len(self.agents)))
-        while unassigned:
-            root = unassigned.pop()
+        unassigned = np.ones(len(self.agents), dtype=bool)
+        for root in range(len(self.agents)):
+            if not unassigned[root]:
+                continue
+            unassigned[root] = False
             stack = [root]
             self.comm_component[self.agents[root]] = root
             while stack:
                 i = stack.pop()
-                for j in [j for j in unassigned if linked[i, j]]:
-                    unassigned.remove(j)
+                neighbors = np.flatnonzero(linked[i] & unassigned)
+                unassigned[neighbors] = False
+                for j in neighbors:
                     self.comm_component[self.agents[j]] = root
-                    stack.append(j)
+                    stack.append(int(j))
 
     def canCommunicate(self, a1, a2):
         """True if a message can travel from a1 to a2 over one or more hops."""
@@ -169,6 +175,7 @@ class Simulator:
 
     def checkCollisions(self):
         """Create or update an avoidance circle for every predicted collision."""
+        linked = self._linked
         for i in range(len(self.agents)):
             a1 = self.agents[i]
             if a1 in self.received_agents:
@@ -177,7 +184,7 @@ class Simulator:
                 continue
             for j in range(i + 1, len(self.agents)):
                 a2 = self.agents[j]
-                if euclidean_distance(a1.position, a2.position) > DELTA_COMM:
+                if not linked[i, j]:
                     continue
                 if a2.is_escaping:
                     continue

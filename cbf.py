@@ -7,12 +7,29 @@ from PyQt5.QtCore import QPointF
 
 from collision import (
     check_line_collision_with_obstacles,
-    get_closest_point_on_obstacle,
+    get_closest_points_on_obstacles,
+    get_obstacle_communication_limits,
 )
 from params import DELTA_COMM, SAFE_RATIO
 from utils import get_weighted_closest_obstacle_point
 
 cvxopt.solvers.options["show_progress"] = False
+_QP_P = cvxopt.matrix(np.diag([2.0, 2.0, 1.0]), tc="d")
+
+
+def _solve_qp(agent, q_np, G_np, h_np):
+    """Solve the released three-variable QP with reusable constant data."""
+    G = cvxopt.matrix(G_np)
+    h = cvxopt.matrix(h_np)
+    q = cvxopt.matrix(q_np, tc="d")
+    try:
+        solution = solvers.qp(_QP_P, q, G, h)
+        return np.asarray(
+            [solution["x"][0], solution["x"][1]],
+            dtype=float,
+        )
+    except Exception:
+        return np.asarray([0.0, 0.0])
 
 
 def compute_cbf_safe_velocity(sim, agent, desired_vel):
@@ -25,7 +42,6 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
     4) -v_max <= v <= v_max, -w_max <= w <= w_max                   actuation
     5) delta >= 0                                                   slack
     """
-    p = 1.0  # slack weight
     gamma = 1.0  # goal convergence coefficient
     kappa = 5.0  # avoidance coefficient
     v_max = agent.max_speed
@@ -39,35 +55,39 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
     obstacle_constraints = []
 
     if len(sim.static_obstacles) > 0:
-        closest_obstacle_points = []
         closest_obstacle_dist = float("inf")
         closest_obstacle_point = None
         will_collide = False
         will_collide_with_line = False
-
-        for obs in sim.static_obstacles:
-            pt_c = get_closest_point_on_obstacle(agent.position, obs)
-            x_c = np.array([pt_c.x(), pt_c.y()])
-
-            if obs.type == "circ":
-                if np.linalg.norm(x - x_c) > DELTA_COMM + obs.radius:
-                    continue
-            elif obs.type == "rect":
-                if np.linalg.norm(x - x_c) > DELTA_COMM + np.sqrt(
-                    obs.rect.width() ** 2 + obs.rect.height() ** 2
-                ):
-                    continue
-
-            closest_obstacle_points.append(x_c)
-            distance_to_obstacle = np.linalg.norm(x_c - x)
-            if distance_to_obstacle < closest_obstacle_dist:
-                closest_obstacle_dist = distance_to_obstacle
-                closest_obstacle_point = x_c
-
-            d_c = x - x_c
-            dist_c2 = d_c.dot(d_c)
-            c2 = kappa * 0.5 * (dist_c2 - safe_distance_obs * safe_distance_obs)
-            obstacle_constraints.append(([-d_c[0], -d_c[1], 0.0], c2))
+        obstacle_points = get_closest_points_on_obstacles(
+            agent.position, sim.static_obstacles
+        )
+        obstacle_deltas = obstacle_points - x
+        obstacle_distances = np.linalg.norm(obstacle_deltas, axis=1)
+        communication_limits = get_obstacle_communication_limits(
+            sim.static_obstacles
+        )
+        active_obstacles = np.flatnonzero(
+            obstacle_distances <= DELTA_COMM + communication_limits
+        )
+        closest_obstacle_points = [
+            obstacle_points[index] for index in active_obstacles
+        ]
+        if active_obstacles.size:
+            closest_index = active_obstacles[
+                np.argmin(obstacle_distances[active_obstacles])
+            ]
+            closest_obstacle_dist = obstacle_distances[closest_index]
+            closest_obstacle_point = obstacle_points[closest_index]
+            d_c = -obstacle_deltas[active_obstacles]
+            dist_c2 = np.einsum("ij,ij->i", d_c, d_c)
+            c2 = kappa * 0.5 * (
+                dist_c2 - safe_distance_obs * safe_distance_obs
+            )
+            obstacle_rows = np.column_stack(
+                (-d_c, np.zeros(len(active_obstacles)))
+            )
+            obstacle_constraints = list(zip(obstacle_rows, c2))
 
         agent.closest_obstacle_dist = closest_obstacle_dist
         agent.closest_obstacle_points = closest_obstacle_points
@@ -153,13 +173,15 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
                         agent.collision_obstacles = other_agent.collision_obstacles
 
         if agent.goal_rotated or rotated_by_neighbor:
-            near_obstacle_points = []
-            near_obstacles = []
-            for obs in sim.static_obstacles:
-                pt_c = get_closest_point_on_obstacle(agent.position, obs)
-                if np.linalg.norm(x - np.array([pt_c.x(), pt_c.y()])) < DELTA_COMM:
-                    near_obstacle_points.append(np.array([pt_c.x(), pt_c.y()]))
-                    near_obstacles.append(obs)
+            near_indices = np.flatnonzero(
+                obstacle_distances < DELTA_COMM
+            )
+            near_obstacle_points = [
+                obstacle_points[index] for index in near_indices
+            ]
+            near_obstacles = [
+                sim.static_obstacles[index] for index in near_indices
+            ]
 
             if near_obstacle_points:
                 if len(near_obstacle_points) > 1:
@@ -207,7 +229,6 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
     dist_g2 = d_g.dot(d_g)
 
     u_des = np.array([desired_vel.x(), desired_vel.y()])
-    P_np = np.diag([2.0, 2.0, p])
     q_np = np.array([-2 * u_des[0], -2 * u_des[1], 0.0])
 
     G_list = []
@@ -224,16 +245,14 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
 
     # (3) Safe distance to other robots
     for other_agent in sim.agents:
-        if other_agent == agent:
+        if other_agent is agent:
             continue
-        other_pos = np.array([other_agent.position.x(), other_agent.position.y()])
-        d_o = x - other_pos
-        dist_o2 = d_o.dot(d_o)
-        dist_o = np.sqrt(dist_o2)
-
-        if dist_o < DELTA_COMM:
+        d_x = x[0] - other_agent.position.x()
+        d_y = x[1] - other_agent.position.y()
+        dist_o2 = d_x * d_x + d_y * d_y
+        if np.sqrt(dist_o2) < DELTA_COMM:
             c_o = kappa * 0.5 * (dist_o2 - safe_distance**2)
-            G_list.append([-d_o[0], -d_o[1], 0.0])
+            G_list.append([-d_x, -d_y, 0.0])
             h_list.append(c_o)
 
     # (4) Unicycle actuation limits, expressed via the int->uni transform
@@ -258,15 +277,9 @@ def compute_cbf_safe_velocity(sim, agent, desired_vel):
     G_list.append([0.0, 0.0, -1.0])
     h_list.append(0.0)
 
-    G = cvxopt.matrix(np.array(G_list, dtype=float))
-    h = cvxopt.matrix(np.array(h_list, dtype=float))
-    P = cvxopt.matrix(P_np, tc="d")
-    q = cvxopt.matrix(q_np, tc="d")
-
-    try:
-        sol = solvers.qp(P, q, G, h)
-        safe_v = np.array([sol["x"][0], sol["x"][1]], dtype=float)
-    except Exception:
-        safe_v = np.array([0.0, 0.0])
-
-    return safe_v
+    return _solve_qp(
+        agent,
+        q_np,
+        np.asarray(G_list, dtype=float),
+        np.asarray(h_list, dtype=float),
+    )
