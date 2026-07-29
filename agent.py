@@ -2,7 +2,6 @@
 
 import math
 import random
-import time
 
 import numpy as np
 from PyQt5.QtCore import QPointF
@@ -47,8 +46,8 @@ class Agent:
 
         self.is_escaping = False
         self.escape_start_time = None
-        self.escape_duration = 0.5
-        self.stuck_start_time = time.time()
+        self.escape_duration = 0.1
+        self.stuck_start_time = 0.0
         self.escape_duration_stuck = 1000.0
 
         self.closest_obstacle_dist = None
@@ -94,7 +93,7 @@ class Agent:
     def start_escape(self):
         """Begin leaving the avoidance circle."""
         self.is_escaping = True
-        self.escape_start_time = time.time()
+        self.escape_start_time = self.parent.sim_time
         if self.avoidance_circle and (self in self.avoidance_circle.agents):
             self.avoidance_circle.agents.remove(self)
         self.avoidance_circle = None
@@ -104,16 +103,16 @@ class Agent:
     def update_escape_status(self):
         """Clear the escaping flag once its duration has elapsed."""
         if self.is_escaping:
-            now = time.time()
+            now = self.parent.sim_time
             duration = (
                 self.escape_duration_stuck
-                if self.stuck_start_time
+                if self.stuck_start_time is not None
                 else self.escape_duration
             )
             if (now - self.escape_start_time) >= duration:
                 self.is_escaping = False
                 self.escape_start_time = None
-                self.stuck_start_time = time.time()
+                self.stuck_start_time = now
 
     def decide_velocity(self):
         """Pick the (v, omega) command for the current state."""

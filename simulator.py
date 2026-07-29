@@ -22,6 +22,7 @@ class Simulator:
         self.sim_height = sim_height
         self.env_scale = env_scale
         self.scale = self.sim_width / self.env_scale
+        self.sim_time = 0.0
 
         self.tau = tau
         self.static_obstacles = []

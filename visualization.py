@@ -186,6 +186,7 @@ class MainWindow(QMainWindow):
 
     def update_simulation(self):
         computation_start = time.time()
+        self.simulator.sim_time = self.total_frame_count * self.dt
         self.simulator.update()
 
         max_computation_time = 0
